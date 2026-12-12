@@ -1,0 +1,25 @@
+[project]
+name = "flatshift"
+version = "0.0.1"
+description = "flatshift command line tool (coming soon, see https://flatshift.dev)"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.9"
+keywords = ["cli", "build", "cache"]
+classifiers = [
+    "Development Status :: 1 - Planning",
+    "Environment :: Console",
+    "Programming Language :: Python :: 3",
+]
+
+[project.urls]
+Homepage = "https://flatshift.dev"
+Repository = "https://github.com/flatshift-dev/flatshift"
+
+[project.scripts]
+flatshift = "flatshift:main"
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"

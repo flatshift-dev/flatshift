@@ -1,0 +1,20 @@
+{
+  "name": "flatshift",
+  "version": "0.0.1",
+  "description": "flatshift command line tool (coming soon, see https://flatshift.dev)",
+  "license": "Apache-2.0",
+  "homepage": "https://flatshift.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/flatshift-dev/flatshift.git",
+    "directory": "npm"
+  },
+  "keywords": ["cli", "build", "cache"],
+  "bin": {
+    "flatshift": "bin/flatshift.js"
+  },
+  "files": ["bin", "README.md", "LICENSE"],
+  "engines": {
+    "node": ">=18"
+  }
+}
