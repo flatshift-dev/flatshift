@@ -4,6 +4,12 @@ const fs = require("fs");
 const binary = process.env.STATE_binary;
 const summary = process.env.GITHUB_STEP_SUMMARY;
 const runnerHook = process.env.FLATSHIFT_RUNNER_BIN && process.env.ACTIONS_RUNNER_HOOK_JOB_COMPLETED;
+if (binary && (process.env.FLATSHIFT_REMOTE_WRITE || "").trim() === "true") {
+  const flushed = spawnSync(binary, ["remote", "flush"], { encoding: "utf8" });
+  process.stdout.write(flushed.stdout || "");
+  process.stdout.write(flushed.stderr || "");
+  if (flushed.status !== 0) console.log("::warning::flatshift action: the queued uploads were not all flushed; they stay in the runner's spool");
+}
 if (!binary || !summary) {
   console.log("flatshift action: no summary, setup did not finish");
 } else if (runnerHook) {

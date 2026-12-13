@@ -8,7 +8,7 @@ One step per job, before the steps it should speed up. Existing `cargo`, `npm`, 
 
 ```yaml
 - uses: actions/checkout@v5
-- uses: flatshift-dev/flatshift@v0.1.2
+- uses: flatshift-dev/flatshift@v0.1.3
   with:
     mode: verify   # default: run every check, report what would have been replayed and any false hit
 - run: cargo test

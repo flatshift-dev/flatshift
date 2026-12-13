@@ -17,8 +17,22 @@ want_epoch=$(field "$pinned" soundness_epoch)
 want_schema=$(field "$pinned" cache_schema)
 pinned_base_url=$(sed -n 's/.*"base_url":"\([^"]*\)".*/\1/p' <<< "$pinned" | head -n 1)
 
+newest() {
+  printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1
+}
+
 at_least() {
-  [ "$1" = "$2" ] || [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]
+  local have=${1%%+*} want=${2%%+*}
+  local have_core=${have%%-*} want_core=${want%%-*}
+  if [ "$have_core" != "$want_core" ]; then
+    [ "$(newest "$have_core" "$want_core")" = "$have_core" ]
+  elif [ "$have" = "$have_core" ]; then
+    true
+  elif [ "$want" = "$want_core" ]; then
+    false
+  else
+    [ "$(newest "${have#*-}" "${want#*-}")" = "${have#*-}" ]
+  fi
 }
 
 why_not_current() {
@@ -150,6 +164,10 @@ fi
 [ -z "${INPUT_REMOTE_ENDPOINT:-}" ] || set_env FLATSHIFT_REMOTE_ENDPOINT "$INPUT_REMOTE_ENDPOINT"
 [ -z "${INPUT_REMOTE_REGION:-}" ] || set_env FLATSHIFT_REMOTE_REGION "$INPUT_REMOTE_REGION"
 [ "${INPUT_STRICT_ENV:-false}" != true ] || set_env FLATSHIFT_ENV_STRICT 1
+if [ -n "${FLATSHIFT_REMOTE_URL:-}" ]; then
+  [ -n "${FLATSHIFT_REMOTE_UPLOAD:-}" ] || set_env FLATSHIFT_REMOTE_UPLOAD deferred
+  [ -n "${FLATSHIFT_REMOTE_BRANCH:-}" ] || set_env FLATSHIFT_REMOTE_BRANCH "${GITHUB_BASE_REF:-${GITHUB_REF_NAME:-${DEFAULT_BRANCH:-default}}}"
+fi
 case "${FLATSHIFT_REMOTE_URL:-}" in
   gha://*)
     [ -n "${ACTIONS_RESULTS_URL:-}" ] && set_env ACTIONS_RESULTS_URL "$ACTIONS_RESULTS_URL"
@@ -174,3 +192,6 @@ if [ -n "${FLATSHIFT_HOSTED_CACHE:-}" ]; then
   echo "hosted=${hosted:-hosted cache: no answer}" >> "${GITHUB_STATE:-/dev/null}"
 fi
 [ "$doctor_status" = 0 ] || echo "::warning::flatshift doctor reported a problem, checks still run (without reuse where flatshift cannot work)"
+if [ -n "${FLATSHIFT_REMOTE_URL:-}" ]; then
+  "$resolved" remote restore 2>&1 || say "durations not restored: every check looks up the remote cache"
+fi
