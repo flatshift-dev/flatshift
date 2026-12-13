@@ -1,0 +1,62 @@
+name: flatshift
+description: Put flatshift in front of this job's existing cargo, npm, pnpm, pytest… steps, reusing a current flatshift already on the runner or installing the pinned one, and report what it verified or replayed in the job summary.
+inputs:
+  mode:
+    description: "verify (default unless the runner sets FLATSHIFT_VERIFY): run every check, compare each that would hit with its cache entry and report any false hit. replay: replay hits."
+    required: false
+    default: ""
+  tarball:
+    description: Path of a flatshift release tarball on the runner, used when no current flatshift is found. Checked against sha256, else its .sha256 or the SHA256SUMS beside it.
+    required: false
+    default: ""
+  base-url:
+    description: URL of the release holding flatshift-linux-x86_64.tar.gz, flatshift-linux-aarch64.tar.gz and SHA256SUMS, used when no current flatshift is found and tarball is empty.
+    required: false
+    default: ""
+  sha256:
+    description: SHA-256 of the tarball for this runner. When empty, the SHA256SUMS of the release is used, which only detects a corrupted download.
+    required: false
+    default: ""
+  remote-url:
+    description: s3://bucket/prefix, gha://prefix, or empty. Empty keeps the runner's FLATSHIFT_REMOTE_URL; on a GitHub-hosted runner without one, gha://flatshift.
+    required: false
+    default: ""
+  remote-endpoint:
+    description: Endpoint of an S3-compatible store other than AWS, e.g. https://<account>.r2.cloudflarestorage.com.
+    required: false
+    default: ""
+  remote-region:
+    description: Region used in the signature; auto for Cloudflare R2 and GCS interoperability.
+    required: false
+    default: ""
+  write:
+    description: true to upload this job's reusable runs. Empty keeps the runner's setting; with the default gha:// remote, true only on a push to the default branch.
+    required: false
+    default: ""
+  writer:
+    description: Identity recorded in uploaded entries and their object paths. Empty keeps the runner's setting, else ci.
+    required: false
+    default: ""
+  trusted-writers:
+    description: Comma-separated writers whose entries this job may replay. Empty keeps the runner's setting, else ci.
+    required: false
+    default: ""
+  writer-keys:
+    description: Comma-separated writer=Ed25519 public key (64 hex). A listed writer's entries must carry a valid signature.
+    required: false
+    default: ""
+  strict:
+    description: true to fail the job, in the post step, when verify mode found a false hit.
+    required: false
+    default: "false"
+outputs:
+  path:
+    description: "reused (a current flatshift was on the runner), tool-cache (installed by an earlier job) or installed"
+  binary:
+    description: The flatshift binary the job uses.
+  version:
+    description: Its version.
+runs:
+  using: node24
+  main: integrations/github-actions/main.cjs
+  post: integrations/github-actions/post.cjs

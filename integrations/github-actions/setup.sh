@@ -1,0 +1,157 @@
+#!/bin/bash
+set -euo pipefail
+
+action_dir=$(cd "$(dirname "$0")" && pwd)
+pinned_file=$action_dir/pinned.json
+
+say() { printf 'flatshift action: %s\n' "$*"; }
+die() { printf '::error::flatshift action: %s\n' "$*"; exit 1; }
+
+field() {
+  sed -n "s/.*\"$2\":\"\{0,1\}\([^\",}]*\).*/\1/p" <<< "$1" | head -n 1
+}
+
+pinned=$(tr -d ' \n' < "$pinned_file")
+want_version=$(field "$pinned" version)
+want_epoch=$(field "$pinned" soundness_epoch)
+want_schema=$(field "$pinned" cache_schema)
+pinned_base_url=$(sed -n 's/.*"base_url":"\([^"]*\)".*/\1/p' <<< "$pinned" | head -n 1)
+
+at_least() {
+  [ "$1" = "$2" ] || [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]
+}
+
+why_not_current() {
+  local binary=$1 reported version
+  [ -x "$binary" ] || { echo "not an executable file"; return; }
+  reported=$("$binary" version --json 2> /dev/null | tr -d ' \n') || true
+  version=$(field "$reported" version)
+  [ -n "$version" ] || { echo "too old to report its soundness epoch (flatshift version --json)"; return; }
+  at_least "$version" "$want_version" || { echo "version $version is older than $want_version"; return; }
+  [ "$(field "$reported" soundness_epoch)" = "$want_epoch" ] || { echo "soundness epoch $(field "$reported" soundness_epoch), this action expects $want_epoch"; return; }
+  [ "$(field "$reported" cache_schema)" = "$want_schema" ] || { echo "cache schema $(field "$reported" cache_schema), this action expects $want_schema"; return; }
+}
+
+on_path() {
+  case ":$PATH:" in *":$1:"*) return 0 ;; esac
+  [ -f "${GITHUB_PATH:-/dev/null}" ] && grep -qxF "$1" "$GITHUB_PATH"
+}
+
+prepend_path() {
+  on_path "$1" && return
+  echo "$1" >> "$GITHUB_PATH"
+  PATH="$1:$PATH"
+}
+
+set_env() {
+  echo "$1=$2" >> "$GITHUB_ENV"
+  export "$1=$2"
+}
+
+home=${FLATSHIFT_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/flatshift}
+
+candidates=()
+[ -n "${FLATSHIFT_RUNNER_BIN:-}" ] && candidates+=("$FLATSHIFT_RUNNER_BIN")
+found=$(command -v flatshift 2> /dev/null || true)
+[ -n "$found" ] && candidates+=("$found")
+
+binary=""
+taken=""
+for candidate in ${candidates[@]+"${candidates[@]}"}; do
+  reason=$(why_not_current "$candidate")
+  if [ -z "$reason" ]; then
+    binary=$candidate
+    taken=reused
+    say "reusing $candidate ($("$candidate" --version)): current for this action (flatshift $want_version, soundness epoch $want_epoch, cache schema $want_schema)"
+    break
+  fi
+  say "not using $candidate: $reason"
+done
+
+if [ -z "$binary" ]; then
+  case "${RUNNER_ARCH:-$(uname -m)}" in
+    X64 | x86_64 | amd64) arch=x86_64 ;;
+    ARM64 | aarch64 | arm64) arch=aarch64 ;;
+    *) die "no flatshift build for the runner architecture ${RUNNER_ARCH:-$(uname -m)}" ;;
+  esac
+  tool_dir=${RUNNER_TOOL_CACHE:?RUNNER_TOOL_CACHE is not set}/flatshift/$want_version/$arch
+  if [ -z "$(why_not_current "$tool_dir/flatshift")" ] && [ "$(field "$("$tool_dir/flatshift" version --json | tr -d ' \n')" version)" = "$want_version" ]; then
+    taken=tool-cache
+    say "using $tool_dir/flatshift, installed by an earlier job"
+  else
+    INPUT_BASE_URL=${INPUT_BASE_URL:-$pinned_base_url}
+    [ -n "${INPUT_TARBALL:-}${INPUT_BASE_URL:-}" ] || die "flatshift $want_version is not on this runner: set the tarball or base-url input"
+    export FLATSHIFT_BIN_DIR=$tool_dir FLATSHIFT_SHA256=${INPUT_SHA256:-}
+    if [ -n "${INPUT_TARBALL:-}" ]; then
+      sh "$action_dir/../../scripts/install.sh" "$INPUT_TARBALL" > /dev/null
+    else
+      FLATSHIFT_BASE_URL=$INPUT_BASE_URL sh "$action_dir/../../scripts/install.sh" > /dev/null
+    fi
+    reason=$(why_not_current "$tool_dir/flatshift")
+    [ -z "$reason" ] || die "the flatshift just installed in $tool_dir is not the one this action pins: $reason"
+    taken=installed
+    say "installed $("$tool_dir/flatshift" --version) in $tool_dir"
+  fi
+  binary=$tool_dir/flatshift
+  prepend_path "$tool_dir"
+fi
+
+shims=$home/bin
+if [ "$taken" != reused ] || [ ! -L "$shims/cargo" ] || [ -n "$(why_not_current "$home/launcher/flatshift")" ]; then
+  "$binary" install > /dev/null
+fi
+prepend_path "$shims"
+[ "$taken" = reused ] && [ "$(command -v flatshift || true)" != "$binary" ] && prepend_path "$(dirname "$binary")"
+
+resolved=$(command -v flatshift)
+reason=$(why_not_current "$resolved")
+[ -z "$reason" ] || die "flatshift on PATH is $resolved, which is not current: $reason"
+reason=$(why_not_current "$home/launcher/flatshift")
+[ -z "$reason" ] || die "the shims in $shims run $home/launcher/flatshift, which is not current: $reason"
+
+case "${INPUT_MODE:-}" in
+  verify) set_env FLATSHIFT_VERIFY 1 ;;
+  replay) set_env FLATSHIFT_VERIFY 0 ;;
+  "") [ -n "${FLATSHIFT_VERIFY:-}" ] || set_env FLATSHIFT_VERIFY 1 ;;
+  *) die "mode ${INPUT_MODE}: verify or replay" ;;
+esac
+[ -n "${FLATSHIFT_TELEMETRY:-}" ] || set_env FLATSHIFT_TELEMETRY 0
+if [ -z "${FLATSHIFT_ENABLE_UNDER:-}" ] && [ -n "${RUNNER_WORKSPACE:-}" ]; then
+  set_env FLATSHIFT_ENABLE_UNDER "$(dirname "$RUNNER_WORKSPACE")"
+fi
+
+remote=${INPUT_REMOTE_URL:-}
+if [ -z "$remote" ] && [ -z "${FLATSHIFT_REMOTE_URL:-}" ] && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
+  remote=gha://flatshift
+  if [ -z "${INPUT_WRITE:-}" ]; then
+    if [ "${GITHUB_EVENT_NAME:-}" = push ] && [ -n "${DEFAULT_BRANCH:-}" ] && [ "${GITHUB_REF:-}" = "refs/heads/$DEFAULT_BRANCH" ]; then
+      INPUT_WRITE=true
+    else
+      INPUT_WRITE=false
+    fi
+  fi
+fi
+[ -z "$remote" ] || set_env FLATSHIFT_REMOTE_URL "$remote"
+[ -z "${INPUT_WRITE:-}" ] || set_env FLATSHIFT_REMOTE_WRITE "$INPUT_WRITE"
+[ -z "${INPUT_WRITER:-}" ] || set_env FLATSHIFT_REMOTE_WRITER "$INPUT_WRITER"
+[ -z "${INPUT_TRUSTED_WRITERS:-}" ] || set_env FLATSHIFT_REMOTE_TRUSTED_WRITERS "$INPUT_TRUSTED_WRITERS"
+[ -z "${INPUT_WRITER_KEYS:-}" ] || set_env FLATSHIFT_REMOTE_WRITER_KEYS "$INPUT_WRITER_KEYS"
+[ -z "${INPUT_REMOTE_ENDPOINT:-}" ] || set_env FLATSHIFT_REMOTE_ENDPOINT "$INPUT_REMOTE_ENDPOINT"
+[ -z "${INPUT_REMOTE_REGION:-}" ] || set_env FLATSHIFT_REMOTE_REGION "$INPUT_REMOTE_REGION"
+case "${FLATSHIFT_REMOTE_URL:-}" in
+  gha://*)
+    [ -n "${ACTIONS_RESULTS_URL:-}" ] && set_env ACTIONS_RESULTS_URL "$ACTIONS_RESULTS_URL"
+    [ -n "${ACTIONS_RUNTIME_TOKEN:-}" ] && set_env ACTIONS_RUNTIME_TOKEN "$ACTIONS_RUNTIME_TOKEN"
+    ;;
+esac
+
+events=$home/events.jsonl
+echo "events_from=$(wc -c 2> /dev/null < "$events" | tr -dc 0-9 || echo 0)" >> "${GITHUB_STATE:-/dev/null}"
+echo "binary=$resolved" >> "${GITHUB_STATE:-/dev/null}"
+{
+  echo "path=$taken"
+  echo "binary=$resolved"
+  echo "version=$("$resolved" --version | cut -d ' ' -f 2)"
+} >> "${GITHUB_OUTPUT:-/dev/null}"
+say "path taken: $taken; mode $([ "$FLATSHIFT_VERIFY" = 1 ] && echo verify || echo replay); remote ${FLATSHIFT_REMOTE_URL:-none}, write ${FLATSHIFT_REMOTE_WRITE:-false}"
+"$resolved" doctor > /dev/null 2>&1 || echo "::warning::flatshift doctor reported a problem, checks still run (without reuse where flatshift cannot work)"

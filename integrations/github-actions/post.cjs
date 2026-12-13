@@ -1,0 +1,21 @@
+const { spawnSync } = require("child_process");
+const fs = require("fs");
+
+const binary = process.env.STATE_binary;
+const summary = process.env.GITHUB_STEP_SUMMARY;
+const runnerHook = process.env.FLATSHIFT_RUNNER_BIN && process.env.ACTIONS_RUNNER_HOOK_JOB_COMPLETED;
+if (!binary || !summary) {
+  console.log("flatshift action: no summary, setup did not finish");
+} else if (runnerHook) {
+  console.log("flatshift action: the runner's job-completed hook writes the summary");
+} else {
+  const strict = (process.env["INPUT_STRICT"] || "").trim() === "true";
+  const args = ["verify-report", "--markdown", "--from-byte", process.env.STATE_events_from || "0"];
+  if (strict) args.push("--strict");
+  const report = spawnSync(binary, args, { encoding: "utf8" });
+  fs.appendFileSync(summary, report.stdout || "");
+  if (report.status !== 0) {
+    console.log(`::error::flatshift verify found a false hit${strict ? " (strict: failing the job)" : ""}`);
+    process.exitCode = strict ? 1 : 0;
+  }
+}
