@@ -49,6 +49,10 @@ inputs:
     description: Comma-separated writer=Ed25519 public key (64 hex). A listed writer's entries must carry a valid signature.
     required: false
     default: ""
+  github-token:
+    description: "Token the post step gives `flatshift remote flush` (environment only, never on a command line) to list and delete this writer's gha:// caches over remote.max_bytes. Deleting needs `permissions: actions: write` on the job; without it the flush says the cache is over budget and stops uploading new packs."
+    required: false
+    default: ${{ github.token }}
   strict-env:
     description: "true to give every check (shimmed command or flatshift run --check) only an allow-list of variables (PATH, HOME, locale, CI markers, toolchain families such as CARGO_*, NODE_*, PYTHON*, JAVA_*, GO*…) plus env.keep, so variables the runner host sets per machine never split the cache (FLATSHIFT_ENV_STRICT=1). Recommended for CI."
     required: false

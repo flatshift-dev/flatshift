@@ -6,7 +6,7 @@ const env = { ...process.env };
 for (const [name, value] of Object.entries(process.env)) {
   if (name.startsWith("INPUT_")) {
     delete env[name];
-    env[name.replace(/[- ]/g, "_")] = value.trim();
+    if (name !== "INPUT_GITHUB-TOKEN") env[name.replace(/[- ]/g, "_")] = value.trim();
   }
 }
 try {
