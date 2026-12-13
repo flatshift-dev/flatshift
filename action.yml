@@ -17,6 +17,10 @@ inputs:
     description: SHA-256 of the tarball for this runner. When empty, the SHA256SUMS of the release is used, which only detects a corrupted download.
     required: false
     default: ""
+  hosted-cache:
+    description: "Login of the organisation whose flatshift hosted cache this job uses, through GitHub OIDC: no secret to store, the job needs `permissions: id-token: write`. The service grants write as ci on a push to a protected branch, read otherwise. Empty: none."
+    required: false
+    default: ""
   remote-url:
     description: s3://bucket/prefix, gha://prefix, or empty. Empty keeps the runner's FLATSHIFT_REMOTE_URL; on a GitHub-hosted runner without one, gha://flatshift.
     required: false
@@ -45,6 +49,10 @@ inputs:
     description: Comma-separated writer=Ed25519 public key (64 hex). A listed writer's entries must carry a valid signature.
     required: false
     default: ""
+  strict-env:
+    description: "true to give every check (shimmed command or flatshift run --check) only an allow-list of variables (PATH, HOME, locale, CI markers, toolchain families such as CARGO_*, NODE_*, PYTHON*, JAVA_*, GO*…) plus env.keep, so variables the runner host sets per machine never split the cache (FLATSHIFT_ENV_STRICT=1). Recommended for CI."
+    required: false
+    default: "false"
   strict:
     description: true to fail the job, in the post step, when verify mode found a false hit.
     required: false

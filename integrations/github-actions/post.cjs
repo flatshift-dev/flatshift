@@ -13,6 +13,9 @@ if (!binary || !summary) {
   const args = ["verify-report", "--markdown", "--from-byte", process.env.STATE_events_from || "0"];
   if (strict) args.push("--strict");
   const report = spawnSync(binary, args, { encoding: "utf8" });
+  if (process.env.STATE_hosted) {
+    fs.appendFileSync(summary, `flatshift ${process.env.STATE_hosted.replace(/^hosted cache/, "hosted cache (GitHub OIDC)")}\n\n`);
+  }
   fs.appendFileSync(summary, report.stdout || "");
   if (report.status !== 0) {
     console.log(`::error::flatshift verify found a false hit${strict ? " (strict: failing the job)" : ""}`);

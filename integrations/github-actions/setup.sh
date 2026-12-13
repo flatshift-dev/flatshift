@@ -121,6 +121,17 @@ if [ -z "${FLATSHIFT_ENABLE_UNDER:-}" ] && [ -n "${RUNNER_WORKSPACE:-}" ]; then
 fi
 
 remote=${INPUT_REMOTE_URL:-}
+if [ -n "${INPUT_HOSTED_CACHE:-}" ]; then
+  set_env FLATSHIFT_HOSTED_CACHE "$INPUT_HOSTED_CACHE"
+  if [ -z "$remote" ] && [ -z "${FLATSHIFT_REMOTE_URL:-}" ]; then
+    remote=s3://$(tr '[:upper:]' '[:lower:]' <<< "$INPUT_HOSTED_CACHE")/main
+    [ -n "${INPUT_REMOTE_ENDPOINT:-}" ] || INPUT_REMOTE_ENDPOINT=https://cache.flatshift.dev
+    [ -n "${INPUT_REMOTE_REGION:-}" ] || INPUT_REMOTE_REGION=auto
+  fi
+  if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
+    echo "::warning::flatshift action: the hosted cache needs \`permissions: id-token: write\` on this job (GitHub OIDC); checks run without it"
+  fi
+fi
 if [ -z "$remote" ] && [ -z "${FLATSHIFT_REMOTE_URL:-}" ] && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
   remote=gha://flatshift
   if [ -z "${INPUT_WRITE:-}" ]; then
@@ -138,6 +149,7 @@ fi
 [ -z "${INPUT_WRITER_KEYS:-}" ] || set_env FLATSHIFT_REMOTE_WRITER_KEYS "$INPUT_WRITER_KEYS"
 [ -z "${INPUT_REMOTE_ENDPOINT:-}" ] || set_env FLATSHIFT_REMOTE_ENDPOINT "$INPUT_REMOTE_ENDPOINT"
 [ -z "${INPUT_REMOTE_REGION:-}" ] || set_env FLATSHIFT_REMOTE_REGION "$INPUT_REMOTE_REGION"
+[ "${INPUT_STRICT_ENV:-false}" != true ] || set_env FLATSHIFT_ENV_STRICT 1
 case "${FLATSHIFT_REMOTE_URL:-}" in
   gha://*)
     [ -n "${ACTIONS_RESULTS_URL:-}" ] && set_env ACTIONS_RESULTS_URL "$ACTIONS_RESULTS_URL"
@@ -154,4 +166,11 @@ echo "binary=$resolved" >> "${GITHUB_STATE:-/dev/null}"
   echo "version=$("$resolved" --version | cut -d ' ' -f 2)"
 } >> "${GITHUB_OUTPUT:-/dev/null}"
 say "path taken: $taken; mode $([ "$FLATSHIFT_VERIFY" = 1 ] && echo verify || echo replay); remote ${FLATSHIFT_REMOTE_URL:-none}, write ${FLATSHIFT_REMOTE_WRITE:-false}"
-"$resolved" doctor > /dev/null 2>&1 || echo "::warning::flatshift doctor reported a problem, checks still run (without reuse where flatshift cannot work)"
+doctor_status=0
+doctor=$("$resolved" doctor 2>&1) || doctor_status=$?
+if [ -n "${FLATSHIFT_HOSTED_CACHE:-}" ]; then
+  hosted=$(sed -n 's/.*remote[: ] *\(hosted cache: .*\)$/\1/p' <<< "$doctor" | head -n 1)
+  say "${hosted:-hosted cache: no answer}"
+  echo "hosted=${hosted:-hosted cache: no answer}" >> "${GITHUB_STATE:-/dev/null}"
+fi
+[ "$doctor_status" = 0 ] || echo "::warning::flatshift doctor reported a problem, checks still run (without reuse where flatshift cannot work)"
