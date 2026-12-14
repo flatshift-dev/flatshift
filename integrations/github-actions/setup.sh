@@ -134,6 +134,8 @@ if [ -z "${FLATSHIFT_ENABLE_UNDER:-}" ] && [ -n "${RUNNER_WORKSPACE:-}" ]; then
   set_env FLATSHIFT_ENABLE_UNDER "$(dirname "$RUNNER_WORKSPACE")"
 fi
 
+write_source=""
+[ -z "${INPUT_WRITE:-}" ] || write_source=input
 remote=${INPUT_REMOTE_URL:-}
 if [ -n "${INPUT_HOSTED_CACHE:-}" ]; then
   set_env FLATSHIFT_HOSTED_CACHE "$INPUT_HOSTED_CACHE"
@@ -151,11 +153,14 @@ if [ -z "$remote" ] && [ -z "${FLATSHIFT_REMOTE_URL:-}" ] && [ "${RUNNER_ENVIRON
   if [ -z "${INPUT_WRITE:-}" ]; then
     if [ "${GITHUB_EVENT_NAME:-}" = push ] && [ -n "${DEFAULT_BRANCH:-}" ] && [ "${GITHUB_REF:-}" = "refs/heads/$DEFAULT_BRANCH" ]; then
       INPUT_WRITE=true
+      write_source="push to the default branch"
     else
       INPUT_WRITE=false
+      write_source="not a push to the default branch"
     fi
   fi
 fi
+[ -n "$write_source" ] || write_source=$([ -n "${FLATSHIFT_REMOTE_WRITE:-}" ] && echo FLATSHIFT_REMOTE_WRITE || echo unset)
 [ -z "$remote" ] || set_env FLATSHIFT_REMOTE_URL "$remote"
 [ -z "${INPUT_WRITE:-}" ] || set_env FLATSHIFT_REMOTE_WRITE "$INPUT_WRITE"
 [ -z "${INPUT_WRITER:-}" ] || set_env FLATSHIFT_REMOTE_WRITER "$INPUT_WRITER"
@@ -183,12 +188,42 @@ echo "binary=$resolved" >> "${GITHUB_STATE:-/dev/null}"
   echo "binary=$resolved"
   echo "version=$("$resolved" --version | cut -d ' ' -f 2)"
 } >> "${GITHUB_OUTPUT:-/dev/null}"
-say "path taken: $taken; mode $([ "$FLATSHIFT_VERIFY" = 1 ] && echo verify || echo replay); remote ${FLATSHIFT_REMOTE_URL:-none}, write ${FLATSHIFT_REMOTE_WRITE:-false}"
 doctor_status=0
 doctor=$("$resolved" doctor 2>&1) || doctor_status=$?
+write_line="write ${FLATSHIFT_REMOTE_WRITE:-false}"
+refused=""
 if [ -n "${FLATSHIFT_HOSTED_CACHE:-}" ]; then
   hosted=$(sed -n 's/.*remote[: ] *\(hosted cache: .*\)$/\1/p' <<< "$doctor" | head -n 1)
+  case "$hosted" in
+    "hosted cache: role write as "*) role=${hosted#hosted cache: role write as } && role=${role%%,*} ;;
+    "hosted cache: role write,"*) role="write" ;;
+    "hosted cache: role read,"*) role="read" ;;
+    *) role="" ;;
+  esac
+  role_writes=$([ -n "$role" ] && [ "$role" != read ] && echo true || echo false)
+  if [ "$write_source" = unset ]; then
+    write=$role_writes
+    write_reason=$([ -n "$role" ] && echo "from role $role" || echo "no role granted")
+  else
+    case "$(tr '[:upper:]' '[:lower:]' <<< "$FLATSHIFT_REMOTE_WRITE" | tr -d ' ')" in
+      1 | true | yes | on) write=true ;;
+      *) write=false ;;
+    esac
+    write_reason=$write_source
+    if [ "$write" = true ] && [ "$role_writes" = false ]; then
+      write=false
+      write_reason=$([ -n "$role" ] && echo "from role $role" || echo "no role granted")
+      refused="write requested ($write_source) but the hosted cache role is ${role:-not granted}: nothing is uploaded"
+    fi
+  fi
+  write_line="write $write ($write_reason)"
+  echo "write=$write" >> "${GITHUB_STATE:-/dev/null}"
+fi
+echo "write_reason=${write_reason:-$write_source}" >> "${GITHUB_STATE:-/dev/null}"
+say "path taken: $taken; mode $([ "$FLATSHIFT_VERIFY" = 1 ] && echo verify || echo replay); remote ${FLATSHIFT_REMOTE_URL:-none}, $write_line"
+if [ -n "${FLATSHIFT_HOSTED_CACHE:-}" ]; then
   say "${hosted:-hosted cache: no answer}"
+  [ -z "$refused" ] || say "$refused"
   echo "hosted=${hosted:-hosted cache: no answer}" >> "${GITHUB_STATE:-/dev/null}"
 fi
 [ "$doctor_status" = 0 ] || echo "::warning::flatshift doctor reported a problem, checks still run (without reuse where flatshift cannot work)"

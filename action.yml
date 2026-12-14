@@ -34,7 +34,7 @@ inputs:
     required: false
     default: ""
   write:
-    description: true to upload this job's reusable runs. Empty keeps the runner's setting; with the default gha:// remote, true only on a push to the default branch.
+    description: true to upload this job's reusable runs. Empty keeps the runner's setting; with hosted-cache, the role the service grants (write as ci on a push to a protected branch, read otherwise), and true on a read role uploads nothing; with the default gha:// remote, true only on a push to the default branch.
     required: false
     default: ""
   writer:
