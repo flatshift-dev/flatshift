@@ -115,6 +115,17 @@ if [ "$taken" != reused ] || [ ! -L "$shims/cargo" ] || [ -n "$(why_not_current 
   "$binary" install > /dev/null
 fi
 prepend_path "$shims"
+shadowing=""
+for shim in "$shims"/*; do
+  name=$(basename "$shim")
+  found=$(command -v "$name" 2> /dev/null || true)
+  [ -n "$found" ] && [ "$found" != "$shim" ] && { shadowing=$found; break; }
+done
+if [ -n "$shadowing" ]; then
+  echo "$shims" >> "$GITHUB_PATH"
+  PATH="$shims:$PATH"
+  say "the shims were behind $shadowing, put on PATH by an earlier step: put back first"
+fi
 [ "$taken" = reused ] && [ "$(command -v flatshift || true)" != "$binary" ] && prepend_path "$(dirname "$binary")"
 
 resolved=$(command -v flatshift)
@@ -183,6 +194,7 @@ esac
 events=$home/events.jsonl
 echo "events_from=$(wc -c 2> /dev/null < "$events" | tr -dc 0-9 || echo 0)" >> "${GITHUB_STATE:-/dev/null}"
 echo "binary=$resolved" >> "${GITHUB_STATE:-/dev/null}"
+echo "shims=$shims" >> "${GITHUB_STATE:-/dev/null}"
 {
   echo "path=$taken"
   echo "binary=$resolved"

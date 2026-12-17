@@ -1,7 +1,34 @@
 const { spawnSync } = require("child_process");
 const fs = require("fs");
 
+const path = require("path");
+
 const binary = process.env.STATE_binary;
+const shims = process.env.STATE_shims;
+const resolve = (name) => {
+  for (const dir of (process.env.PATH || "").split(":")) {
+    if (!dir) continue;
+    const candidate = path.join(dir, name);
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK);
+      if (fs.statSync(candidate).isFile()) return candidate;
+    } catch {}
+  }
+  return null;
+};
+if (shims) {
+  let names = [];
+  try {
+    names = fs.readdirSync(shims);
+  } catch {}
+  const shadowed = names
+    .map((name) => [name, resolve(name)])
+    .filter(([name, found]) => found && found !== path.join(shims, name));
+  if (shadowed.length) {
+    const listed = shadowed.map(([name, found]) => `${name} → ${found}`).join(", ");
+    console.log(`::warning::flatshift: these commands bypassed flatshift after a later step put another directory ahead of its shims in PATH: ${listed}. Run the flatshift action after every step that adds to PATH (toolchain setup, caches).`);
+  }
+}
 const summary = process.env.GITHUB_STEP_SUMMARY;
 const runnerHook = process.env.FLATSHIFT_RUNNER_BIN && process.env.ACTIONS_RUNNER_HOOK_JOB_COMPLETED;
 const hostedWrite = process.env.STATE_write;
