@@ -46,6 +46,24 @@ why_not_current() {
   [ "$(field "$reported" cache_schema)" = "$want_schema" ] || { echo "cache schema $(field "$reported" cache_schema), this action expects $want_schema"; return; }
 }
 
+resolve() {
+  local real
+  real=$(readlink -f "$1" 2> /dev/null) && [ -e "$real" ] && echo "$real"
+}
+
+replaceable() {
+  local entry=$1 dir
+  [ -O "$entry" ] || [ -w "$entry" ] && { echo "$entry"; return; }
+  while [ "$entry" != / ]; do
+    dir=$(dirname "$entry")
+    if [ -w "$dir" ] && { [ ! -k "$dir" ] || [ -O "$entry" ] || [ -O "$dir" ]; }; then
+      echo "$dir"
+      return
+    fi
+    entry=$dir
+  done
+}
+
 on_path() {
   case ":$PATH:" in *":$1:"*) return 0 ;; esac
   [ -f "${GITHUB_PATH:-/dev/null}" ] && grep -qxF "$1" "$GITHUB_PATH"
@@ -72,6 +90,13 @@ found=$(command -v flatshift 2> /dev/null || true)
 binary=""
 taken=""
 for candidate in ${candidates[@]+"${candidates[@]}"}; do
+  real=$(resolve "$candidate") || { say "not using $candidate: not found"; continue; }
+  open=$(replaceable "$real")
+  if [ -n "$open" ]; then
+    say "not using $candidate: this job can write $open, so an earlier job could have replaced it"
+    continue
+  fi
+  candidate=$real
   reason=$(why_not_current "$candidate")
   if [ -z "$reason" ]; then
     binary=$candidate
@@ -88,31 +113,41 @@ if [ -z "$binary" ]; then
     ARM64 | aarch64 | arm64) arch=aarch64 ;;
     *) die "no flatshift build for the runner architecture ${RUNNER_ARCH:-$(uname -m)}" ;;
   esac
-  tool_dir=${RUNNER_TOOL_CACHE:?RUNNER_TOOL_CACHE is not set}/flatshift/$want_version/$arch
-  if [ -z "$(why_not_current "$tool_dir/flatshift")" ] && [ "$(field "$("$tool_dir/flatshift" version --json | tr -d ' \n')" version)" = "$want_version" ]; then
-    taken=tool-cache
-    say "using $tool_dir/flatshift, installed by an earlier job"
+  tool_dir=${RUNNER_TEMP:?RUNNER_TEMP is not set}/flatshift/$want_version/$arch
+  INPUT_BASE_URL=${INPUT_BASE_URL:-$pinned_base_url}
+  [ -n "${INPUT_TARBALL:-}${INPUT_BASE_URL:-}" ] || die "flatshift $want_version is not on this runner: set the tarball or base-url input"
+  install_home=$home
+  [ -z "${FLATSHIFT_RUNNER_BIN:-}" ] || install_home=$RUNNER_TEMP/flatshift-shims
+  export FLATSHIFT_BIN_DIR=$tool_dir FLATSHIFT_SHA256=${INPUT_SHA256:-}
+  if [ -n "${INPUT_TARBALL:-}" ]; then
+    FLATSHIFT_HOME=$install_home sh "$action_dir/../../scripts/install.sh" "$INPUT_TARBALL" > /dev/null
   else
-    INPUT_BASE_URL=${INPUT_BASE_URL:-$pinned_base_url}
-    [ -n "${INPUT_TARBALL:-}${INPUT_BASE_URL:-}" ] || die "flatshift $want_version is not on this runner: set the tarball or base-url input"
-    export FLATSHIFT_BIN_DIR=$tool_dir FLATSHIFT_SHA256=${INPUT_SHA256:-}
-    if [ -n "${INPUT_TARBALL:-}" ]; then
-      sh "$action_dir/../../scripts/install.sh" "$INPUT_TARBALL" > /dev/null
-    else
-      FLATSHIFT_BASE_URL=$INPUT_BASE_URL sh "$action_dir/../../scripts/install.sh" > /dev/null
-    fi
-    reason=$(why_not_current "$tool_dir/flatshift")
-    [ -z "$reason" ] || die "the flatshift just installed in $tool_dir is not the one this action pins: $reason"
-    taken=installed
-    say "installed $("$tool_dir/flatshift" --version) in $tool_dir"
+    FLATSHIFT_HOME=$install_home FLATSHIFT_BASE_URL=$INPUT_BASE_URL sh "$action_dir/../../scripts/install.sh" > /dev/null
   fi
+  reason=$(why_not_current "$tool_dir/flatshift")
+  [ -z "$reason" ] || die "the flatshift just installed in $tool_dir is not the one this action pins: $reason"
+  taken=installed
+  say "installed $("$tool_dir/flatshift" --version) in $tool_dir, for this job only"
   binary=$tool_dir/flatshift
   prepend_path "$tool_dir"
 fi
 
-shims=$home/bin
-if [ "$taken" != reused ] || [ ! -L "$shims/cargo" ] || [ -n "$(why_not_current "$home/launcher/flatshift")" ]; then
-  "$binary" install > /dev/null
+if [ -n "${FLATSHIFT_RUNNER_BIN:-}" ]; then
+  runner_shims=$(dirname "$(dirname "$FLATSHIFT_RUNNER_BIN")")/bin
+  runner_launcher=$(resolve "$FLATSHIFT_RUNNER_BIN" || true)
+  if [ "$taken" = reused ] && [ "$binary" = "$runner_launcher" ] && [ -d "$runner_shims" ] && [ -z "$(replaceable "$(cd "$runner_shims" && pwd -P)")" ]; then
+    shims=$runner_shims
+  else
+    job_home=${RUNNER_TEMP:?RUNNER_TEMP is not set}/flatshift-shims
+    FLATSHIFT_HOME=$job_home "$binary" install > /dev/null
+    shims=$job_home/bin
+    say "this job runs its own shims from $shims and leaves the runner's untouched: to have every job use the runner's, run sudo flatshift install --runner again with flatshift $want_version or later"
+  fi
+else
+  shims=$home/bin
+  if [ "$taken" != reused ] || [ ! -L "$shims/cargo" ] || [ -n "$(why_not_current "$home/launcher/flatshift")" ]; then
+    "$binary" install > /dev/null
+  fi
 fi
 prepend_path "$shims"
 shadowing=""
@@ -131,8 +166,9 @@ fi
 resolved=$(command -v flatshift)
 reason=$(why_not_current "$resolved")
 [ -z "$reason" ] || die "flatshift on PATH is $resolved, which is not current: $reason"
-reason=$(why_not_current "$home/launcher/flatshift")
-[ -z "$reason" ] || die "the shims in $shims run $home/launcher/flatshift, which is not current: $reason"
+launcher=$(dirname "$shims")/launcher/flatshift
+reason=$(why_not_current "$launcher")
+[ -z "$reason" ] || die "the shims in $shims run $launcher, which is not current: $reason"
 
 case "${INPUT_MODE:-}" in
   verify) set_env FLATSHIFT_VERIFY 1 ;;

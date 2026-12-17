@@ -63,7 +63,7 @@ inputs:
     default: "false"
 outputs:
   path:
-    description: "reused (a current flatshift was on the runner), tool-cache (installed by an earlier job) or installed"
+    description: "reused (a current flatshift that no job can rewrite was on the runner) or installed (for this job only)"
   binary:
     description: The flatshift binary the job uses.
   version:
